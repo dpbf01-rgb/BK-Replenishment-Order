@@ -19,10 +19,12 @@ import {
   Tags,
   Trash2,
   UploadCloud,
+  UserPlus,
   Wifi,
 } from 'lucide-react';
 import { APPS_SCRIPT_TEMPLATE } from '../data/appsScriptTemplate';
 import type {
+  AdminUserAccount,
   AppSettings,
   CatalogItem,
   PinRecord,
@@ -58,6 +60,10 @@ interface AdminDashboardProps {
   pinDatabase: Record<string, PinRecord>;
   settings: AppSettings;
   availableMonths: string[];
+  adminUsers?: AdminUserAccount[];
+  onAddAdminUser?: (name: string, pin: string) => Promise<{ ok: boolean; message: string }>;
+  onToggleAdminUser?: (id: string) => void;
+  onDeleteAdminUser?: (id: string) => void;
   onDeleteReport: (id: string) => void;
   onSyncPendingReports: () => Promise<void>;
   onSaveStore: (store: StoreInfo, editIndex: number, initialPin?: string) => Promise<boolean>;
@@ -90,6 +96,10 @@ export function AdminDashboard({
   pinDatabase,
   settings,
   availableMonths,
+  adminUsers = [],
+  onAddAdminUser,
+  onToggleAdminUser,
+  onDeleteAdminUser,
   onDeleteReport,
   onSyncPendingReports,
   onSaveStore,
@@ -140,8 +150,13 @@ export function AdminDashboard({
   const [gsheetUrlInp, setGsheetUrlInp] = useState(settings.gsheetUrl || '');
   const [refreshIntervalInp, setRefreshIntervalInp] = useState(String(settings.refreshInterval || 15));
 
-  // Admin & Store Pin State
+  // Admin & Extra Admin Users State
   const [newAdminPinInp, setNewAdminPinInp] = useState('');
+  const [extraAdminNameInp, setExtraAdminNameInp] = useState('');
+  const [extraAdminPinInp, setExtraAdminPinInp] = useState('');
+  const [extraAdminSubmitting, setExtraAdminSubmitting] = useState(false);
+
+  // Store Pin Modal State
   const [pinEditTarget, setPinEditTarget] = useState<StoreInfo | null>(null);
   const [pinEditValue, setPinEditValue] = useState('');
 
@@ -339,6 +354,22 @@ export function AdminDashboard({
     e.preventDefault();
     const ok = await onUpdateAdminPin(newAdminPinInp.trim());
     if (ok) setNewAdminPinInp('');
+  };
+
+  const handleCreateExtraAdminForm = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!onAddAdminUser) return;
+    setExtraAdminSubmitting(true);
+    try {
+      const res = await onAddAdminUser(extraAdminNameInp, extraAdminPinInp);
+      onToast(res.message, res.ok ? 'success' : 'error');
+      if (res.ok) {
+        setExtraAdminNameInp('');
+        setExtraAdminPinInp('');
+      }
+    } finally {
+      setExtraAdminSubmitting(false);
+    }
   };
 
   return (
@@ -1225,74 +1256,191 @@ export function AdminDashboard({
       {/* TAB 5: DATABASE USER & PIN */}
       {activeTab === 'security' && (
         <section className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className="bg-white rounded-2xl border border-stone-200 p-6 space-y-5">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5" />
+          <div className="space-y-5">
+            <div className="bg-white rounded-2xl border border-stone-200 p-6 space-y-5">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Keamanan &amp; PIN Admin Utama</h3>
+                  <p className="text-xs text-slate-500">Zero Plaintext PIN di GitHub (SHA-256 Salted)</p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Keamanan &amp; PIN Admin</h3>
-                <p className="text-xs text-slate-500">Zero Plaintext PIN di GitHub (SHA-256 Salted)</p>
+
+              <form onSubmit={handleUpdateAdminPinForm} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    PIN Login Admin Utama Baru
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]{4,10}"
+                    required
+                    value={newAdminPinInp}
+                    onChange={(e) => setNewAdminPinInp(e.target.value)}
+                    placeholder="Masukkan 4-10 digit PIN baru"
+                    className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm font-mono font-bold tracking-widest focus:ring-2 focus:ring-orange-600 focus:outline-none"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    PIN dienkripsi menggunakan SHA-256 sebelum disimpan.
+                  </p>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-semibold transition flex items-center justify-center gap-2"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>Perbarui PIN Admin Utama</span>
+                </button>
+              </form>
+
+              <hr className="border-stone-200" />
+
+              <div className="space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Upload / Export Database User &amp; PIN
+                </h4>
+                <p className="text-xs text-slate-500">
+                  Upload file <code className="bg-stone-100 px-1 rounded">Database_User_PIN_BK.xlsx</code>{' '}
+                  untuk memperbarui PIN toko secara massal.
+                </p>
+                <label className="w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-stone-300 bg-stone-50 hover:bg-stone-100 text-slate-800 text-xs font-semibold cursor-pointer flex items-center justify-center gap-2 transition">
+                  <FileUp className="w-4 h-4 text-orange-600" />
+                  <span>Upload Excel Database User &amp; PIN</span>
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleImportPinsFile}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => exportPinDatabaseToExcel(stores, pinDatabase)}
+                  className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition flex items-center justify-center gap-2"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Unduh Excel Database User &amp; PIN</span>
+                </button>
               </div>
             </div>
 
-            <form onSubmit={handleUpdateAdminPinForm} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  PIN Login Admin Baru
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="[0-9]{4,10}"
-                  required
-                  value={newAdminPinInp}
-                  onChange={(e) => setNewAdminPinInp(e.target.value)}
-                  placeholder="Masukkan 4-10 digit PIN baru"
-                  className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm font-mono font-bold tracking-widest focus:ring-2 focus:ring-orange-600 focus:outline-none"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  PIN dienkripsi menggunakan SHA-256 sebelum disimpan.
-                </p>
+            {/* Kartu Tambah & Kelola User Admin Tambahan */}
+            <div className="bg-white rounded-2xl border border-stone-200 p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center shrink-0">
+                  <UserPlus className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">User Admin Tambahan</h3>
+                  <p className="text-xs text-slate-500">
+                    PIN admin utama tetap aktif; akun tambahan memakai hash SHA-256
+                  </p>
+                </div>
               </div>
 
-              <button
-                type="submit"
-                className="w-full px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-semibold transition flex items-center justify-center gap-2"
-              >
-                <Save className="w-4 h-4" />
-                <span>Perbarui PIN Admin</span>
-              </button>
-            </form>
+              <form onSubmit={handleCreateExtraAdminForm} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nama Admin Tambahan
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={extraAdminNameInp}
+                    onChange={(e) => setExtraAdminNameInp(e.target.value)}
+                    placeholder="Contoh: Admin Merchandising 2"
+                    className="w-full rounded-xl border border-stone-300 px-3.5 py-2 text-sm focus:ring-2 focus:ring-orange-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    PIN Login Admin Tambahan (4-10 digit)
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]{4,10}"
+                    maxLength={10}
+                    required
+                    value={extraAdminPinInp}
+                    onChange={(e) => setExtraAdminPinInp(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Masukkan 4-10 digit PIN"
+                    className="w-full rounded-xl border border-stone-300 px-3.5 py-2 text-sm font-mono font-bold tracking-widest focus:ring-2 focus:ring-orange-600 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={extraAdminSubmitting || !onAddAdminUser}
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold transition flex items-center justify-center gap-2"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{extraAdminSubmitting ? 'Menyimpan...' : 'Tambah User Admin'}</span>
+                </button>
+              </form>
 
-            <hr className="border-stone-200" />
-
-            <div className="space-y-2.5">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                Upload / Export Database User &amp; PIN
-              </h4>
-              <p className="text-xs text-slate-500">
-                Upload file <code className="bg-stone-100 px-1 rounded">Database_User_PIN_BK.xlsx</code>{' '}
-                untuk memperbarui PIN toko secara massal.
-              </p>
-              <label className="w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-stone-300 bg-stone-50 hover:bg-stone-100 text-slate-800 text-xs font-semibold cursor-pointer flex items-center justify-center gap-2 transition">
-                <FileUp className="w-4 h-4 text-orange-600" />
-                <span>Upload Excel Database User &amp; PIN</span>
-                <input
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  onChange={handleImportPinsFile}
-                  className="hidden"
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => exportPinDatabaseToExcel(stores, pinDatabase)}
-                className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition flex items-center justify-center gap-2"
-              >
-                <Download className="w-4 h-4" />
-                <span>Unduh Excel Database User &amp; PIN</span>
-              </button>
+              <div className="divide-y divide-stone-100 border-t border-stone-200 pt-2">
+                {adminUsers.length === 0 ? (
+                  <p className="py-2 text-xs text-slate-400">
+                    Belum ada user admin tambahan. Login admin masih memakai PIN utama.
+                  </p>
+                ) : (
+                  adminUsers.map((adm) => (
+                    <div
+                      key={adm.id}
+                      className="py-2.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-slate-900 truncate">{adm.name}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              adm.active
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-stone-100 text-slate-500'
+                            }`}
+                          >
+                            {adm.active ? 'Aktif' : 'Nonaktif'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 font-mono">
+                          Dibuat: {formatDisplayTimestamp(adm.createdAt)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onToggleAdminUser && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleAdminUser(adm.id)}
+                            className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-slate-700 font-semibold"
+                          >
+                            {adm.active ? 'Nonaktifkan' : 'Aktifkan'}
+                          </button>
+                        )}
+                        {onDeleteAdminUser && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequestConfirm(
+                                'Hapus User Admin?',
+                                `Hapus akun admin tambahan "${adm.name}"?`,
+                                () => onDeleteAdminUser(adm.id),
+                              )
+                            }
+                            title="Hapus User Admin"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
 
