@@ -11,6 +11,7 @@ import {
   INITIAL_STORE_PIN_HASHES,
 } from './data/masterData';
 import type {
+  AdminUserAccount,
   AppSettings,
   CatalogItem,
   PinRecord,
@@ -33,6 +34,8 @@ import {
   safeLocalStorageSet,
 } from './utils/dateAndStorage';
 import type { ParsedPinEntry } from './utils/excel';
+
+const ADMIN_USERS_STORAGE_KEY = 'bk_ro_admin_users_v1';
 
 interface ConfirmState {
   open: boolean;
@@ -106,6 +109,11 @@ export default function App() {
         ? initialStores
         : EMBEDDED_MASTER_DB.stores;
     return buildReconciledPinDatabase(activeStores, saved && typeof saved === 'object' ? saved : {});
+  });
+
+  const [adminUsers, setAdminUsers] = useState<AdminUserAccount[]>(() => {
+    const saved = safeLocalStorageGet<AdminUserAccount[]>(ADMIN_USERS_STORAGE_KEY, []);
+    return Array.isArray(saved) ? saved : [];
   });
 
   const [settings, setSettings] = useState<AppSettings>(() => {
@@ -189,6 +197,10 @@ export default function App() {
   useEffect(() => {
     persist(STORAGE_KEYS.PIN_DB, pinDatabase);
   }, [pinDatabase, persist]);
+
+  useEffect(() => {
+    persist(ADMIN_USERS_STORAGE_KEY, adminUsers);
+  }, [adminUsers, persist]);
 
   useEffect(() => {
     persist(STORAGE_KEYS.SETTINGS, settings);
@@ -446,17 +458,68 @@ export default function App() {
 
   const handleAdminLogin = async (pin: string): Promise<boolean> => {
     const inputHash = await computePinHash('ADMIN', pin);
-    if (inputHash !== settings.adminPinHash) {
+    const isMainAdmin = inputHash === settings.adminPinHash;
+    const matchedExtraAdmin = adminUsers.find((u) => u.active && u.pinHash === inputHash);
+
+    if (!isMainAdmin && !matchedExtraAdmin) {
       showToast('PIN Administrator salah!', 'error');
       return false;
     }
     setSession({ role: 'admin' });
-    showToast('Login Admin berhasil!', 'success');
+    showToast(
+      matchedExtraAdmin ? `Login Admin berhasil (${matchedExtraAdmin.name})!` : 'Login Admin berhasil!',
+      'success',
+    );
     if (settings.gsheetUrl.trim()) {
       void syncFromGSheet(currentMonth, true);
     }
     return true;
   };
+
+  const handleAddAdminUser = useCallback(
+    async (nameInput: string, pinInput: string) => {
+      const cleanName = nameInput.trim();
+      const cleanPin = pinInput.trim();
+
+      if (!cleanName) {
+        return { ok: false, message: 'Nama user admin wajib diisi.' };
+      }
+      if (!/^[0-9]{4,10}$/.test(cleanPin)) {
+        return { ok: false, message: 'PIN admin harus berupa 4–10 digit angka.' };
+      }
+
+      const pinHash = await computePinHash('ADMIN', cleanPin);
+      const isDuplicate =
+        pinHash === settings.adminPinHash ||
+        adminUsers.some((u) => u.active && u.pinHash === pinHash);
+
+      if (isDuplicate) {
+        return { ok: false, message: 'PIN tersebut sudah digunakan oleh admin lain.' };
+      }
+
+      const newUser: AdminUserAccount = {
+        id: `ADM-${Date.now()}`,
+        name: cleanName,
+        pinHash,
+        active: true,
+        createdAt: new Date().toISOString(),
+      };
+
+      setAdminUsers((prev) => [...prev, newUser]);
+      return { ok: true, message: `User admin "${cleanName}" berhasil ditambahkan.` };
+    },
+    [adminUsers, settings.adminPinHash],
+  );
+
+  const handleToggleAdminUser = useCallback((id: string) => {
+    setAdminUsers((prev) =>
+      prev.map((u) => (u.id === id ? { ...u, active: !u.active } : u)),
+    );
+  }, []);
+
+  const handleDeleteAdminUser = useCallback((id: string) => {
+    setAdminUsers((prev) => prev.filter((u) => u.id !== id));
+  }, []);
 
   const handleLogout = () => {
     setSession(null);
@@ -970,6 +1033,10 @@ export default function App() {
               pinDatabase={pinDatabase}
               settings={settings}
               availableMonths={availableMonths}
+              adminUsers={adminUsers}
+              onAddAdminUser={handleAddAdminUser}
+              onToggleAdminUser={handleToggleAdminUser}
+              onDeleteAdminUser={handleDeleteAdminUser}
               onDeleteReport={handleDeleteReport}
               onSyncPendingReports={handleSyncPendingReports}
               onSaveStore={handleSaveStore}
