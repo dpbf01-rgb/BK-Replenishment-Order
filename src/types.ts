@@ -118,3 +118,11 @@ export interface ToastItem {
   message: string;
   type: ToastType;
 }
+
+export interface AdminUserAccount {
+  id: string;
+  name: string;
+  pinHash: string;
+  active: boolean;
+  createdAt: string;
+}
