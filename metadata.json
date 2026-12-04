@@ -1,0 +1,6 @@
+{
+  "name": "BK Replenishment Order",
+  "description": "Sistem Permintaan Barang Toko & Sinkronisasi Excel Bulanan untuk 77 gerai Batik Keris.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
