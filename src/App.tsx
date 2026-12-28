@@ -858,7 +858,6 @@ export default function App() {
 
     let nextStores = stores.slice();
     const dupIdx = stores.findIndex((s) => s.code === store.code);
-    let nextStores = stores.slice();
     if (editIndex >= 0) {
       nextStores[editIndex] = { ...nextStores[editIndex], ...store };
       setStores(nextStores);
