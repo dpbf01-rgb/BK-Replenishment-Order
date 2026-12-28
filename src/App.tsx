@@ -340,6 +340,76 @@ export default function App() {
     [settings.gsheetUrl, pinDatabase, currentMonth, postToGSheet],
   );
 
+  const syncStoreMasterFromGSheet = useCallback(
+    async (targetMonthKey?: string) => {
+      const url = settings.gsheetUrl.trim();
+      if (!url || !isValidAppsScriptUrl(url)) return;
+      const monthKey = targetMonthKey || currentMonth;
+      try {
+        const sep = url.includes('?') ? '&' : '?';
+        const masterRes = await fetch(
+          `${url}${sep}mode=getStoreMaster&monthKey=${encodeURIComponent(monthKey)}&t=${Date.now()}`,
+        );
+        const masterData = (await masterRes.json()) as {
+          status?: string;
+          stores?: Array<{
+            code?: string;
+            name?: string;
+            region?: string;
+            grade?: string;
+            strategy?: string;
+            updatedBy?: string;
+            updatedAt?: string;
+          }>;
+          pinRecords?: Array<{
+            code?: string;
+            pinHash?: string;
+            updatedBy?: string;
+            updatedAt?: string;
+          }>;
+        };
+        if (masterData?.status !== 'success') return;
+
+        if (Array.isArray(masterData.stores) && masterData.stores.length > 0) {
+          const remoteStores: StoreInfo[] = masterData.stores
+            .filter((s) => s && String(s.code || '').trim())
+            .map((s) => ({
+              code: String(s.code || '').trim().toUpperCase(),
+              name: String(s.name || '').trim(),
+              region: String(s.region || '').trim(),
+              grade: String(s.grade || '').trim(),
+              strategy: String(s.strategy || '').trim(),
+            }));
+          if (remoteStores.length > 0) {
+            setStores(remoteStores);
+          }
+        }
+
+        if (Array.isArray(masterData.pinRecords) && masterData.pinRecords.length > 0) {
+          setPinDatabase((prev) => {
+            const next = { ...prev };
+            masterData.pinRecords!.forEach((p) => {
+              const code = String(p.code || '').trim().toUpperCase();
+              const hash = String(p.pinHash || '').trim();
+              if (code && /^[a-f0-9]{64}$/.test(hash)) {
+                next[code] = {
+                  pinHash: hash,
+                  isCustom: hash !== INITIAL_STORE_PIN_HASHES[code],
+                  updatedBy: String(p.updatedBy || 'Admin'),
+                  updatedAt: String(p.updatedAt || '-'),
+                };
+              }
+            });
+            return next;
+          });
+        }
+      } catch {
+        // Abaikan jika deployment GAS lama belum mendukung mode=getStoreMaster
+      }
+    },
+    [settings.gsheetUrl, currentMonth],
+  );
+
   const syncFromGSheet = useCallback(
     async (targetMonthKey?: string, silent = false) => {
       const url = settings.gsheetUrl.trim();
@@ -413,65 +483,7 @@ export default function App() {
             return [...otherMonthsRecords, ...normalizedRemote, ...unsyncedThisMonth];
           });
 
-          try {
-            const masterRes = await fetch(
-              `${url}${sep}mode=getStoreMaster&monthKey=${encodeURIComponent(monthKey)}&t=${Date.now()}`,
-            );
-            const masterData = (await masterRes.json()) as {
-              status?: string;
-              stores?: Array<{
-                code?: string;
-                name?: string;
-                region?: string;
-                grade?: string;
-                strategy?: string;
-                updatedBy?: string;
-                updatedAt?: string;
-              }>;
-              pinRecords?: Array<{
-                code?: string;
-                pinHash?: string;
-                updatedBy?: string;
-                updatedAt?: string;
-              }>;
-            };
-            if (masterData?.status === 'success') {
-              if (Array.isArray(masterData.stores) && masterData.stores.length > 0) {
-                const remoteStores: StoreInfo[] = masterData.stores
-                  .filter((s) => s && String(s.code || '').trim())
-                  .map((s) => ({
-                    code: String(s.code || '').trim().toUpperCase(),
-                    name: String(s.name || '').trim(),
-                    region: String(s.region || '').trim(),
-                    grade: String(s.grade || '').trim(),
-                    strategy: String(s.strategy || '').trim(),
-                  }));
-                if (remoteStores.length > 0) {
-                  setStores(remoteStores);
-                }
-              }
-              if (Array.isArray(masterData.pinRecords) && masterData.pinRecords.length > 0) {
-                setPinDatabase((prev) => {
-                  const next = { ...prev };
-                  masterData.pinRecords!.forEach((p) => {
-                    const code = String(p.code || '').trim().toUpperCase();
-                    const hash = String(p.pinHash || '').trim();
-                    if (code && /^[a-f0-9]{64}$/.test(hash)) {
-                      next[code] = {
-                        pinHash: hash,
-                        isCustom: hash !== INITIAL_STORE_PIN_HASHES[code],
-                        updatedBy: String(p.updatedBy || 'Admin'),
-                        updatedAt: String(p.updatedAt || '-'),
-                      };
-                    }
-                  });
-                  return next;
-                });
-              }
-            }
-          } catch {
-            // Abaikan jika deployment GAS lama belum mendukung mode=getStoreMaster
-          }
+          await syncStoreMasterFromGSheet(monthKey);
 
           const timeLabel = new Date().toLocaleTimeString('id-ID', {
             hour: '2-digit',
@@ -499,9 +511,16 @@ export default function App() {
         setRefreshing(false);
       }
     },
-    [settings.gsheetUrl, currentMonth, showToast],
+    [settings.gsheetUrl, currentMonth, showToast, syncStoreMasterFromGSheet],
   );
 
+  // Auto-sync Master_Store & Database_PIN saat buka aplikasi (termasuk di halaman Login)
+  useEffect(() => {
+    if (!settings.gsheetUrl.trim()) return;
+    void syncStoreMasterFromGSheet(currentMonth);
+  }, [settings.gsheetUrl, currentMonth, syncStoreMasterFromGSheet]);
+
+  // Periodic background sync when logged in & GSheet URL configured
   useEffect(() => {
     if (!session || !settings.gsheetUrl.trim()) return;
     const intervalMs = Math.max(10, settings.refreshInterval || 15) * 1000;
@@ -1176,3 +1195,4 @@ export default function App() {
     </div>
   );
 }
+```[cite: 6]
