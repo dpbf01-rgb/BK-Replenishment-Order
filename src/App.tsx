@@ -1,3 +1,8 @@
+
+
+
+TXT icon
+App_v2_StoreMaster
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Boxes, LogOut, RefreshCw } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
@@ -312,6 +317,60 @@ export default function App() {
     [settings.gsheetUrl, pinDatabase, stores, currentMonth, postToGSheet, showToast],
   );
 
+  const syncStoreMasterToGSheet = useCallback(
+    async (nextStores: StoreInfo[], overridePinDb?: Record<string, PinRecord>) => {
+      const url = settings.gsheetUrl.trim();
+      if (!url || !isValidAppsScriptUrl(url)) return;
+      const activePinDb = overridePinDb || pinDatabase;
+      const pinRecords = nextStores.map((s) => {
+        const rec = activePinDb[s.code];
+        return {
+          code: s.code,
+          name: s.name,
+          region: s.region,
+          pinHash: rec?.pinHash || '',
+          updatedBy: rec?.updatedBy || 'Admin',
+          updatedAt: rec?.updatedAt || '',
+        };
+      });
+      await postToGSheet({
+        action: 'saveStoreMaster',
+        monthKey: currentMonth,
+        updatedBy: 'Admin',
+        stores: nextStores,
+        pinRecords,
+      });
+    },
+    [settings.gsheetUrl, pinDatabase, currentMonth, postToGSheet],
+  );
+
+  const syncStoreMasterToGSheet = useCallback(
+    async (nextStores: StoreInfo[], overridePinDb?: Record<string, PinRecord>) => {
+      const url = settings.gsheetUrl.trim();
+      if (!url || !isValidAppsScriptUrl(url)) return;
+      const activePinDb = overridePinDb || pinDatabase;
+      const pinRecords = nextStores.map((s) => {
+        const rec = activePinDb[s.code];
+        return {
+          code: s.code,
+          name: s.name,
+          region: s.region,
+          pinHash: rec?.pinHash || '',
+          updatedBy: rec?.updatedBy || 'Admin',
+          updatedAt: rec?.updatedAt || '',
+        };
+      });
+      await postToGSheet({
+        action: 'saveStoreMaster',
+        monthKey: currentMonth,
+        updatedBy: 'Admin',
+        stores: nextStores,
+        pinRecords,
+      });
+    },
+    [settings.gsheetUrl, pinDatabase, currentMonth, postToGSheet],
+  );
+
   const syncFromGSheet = useCallback(
     async (targetMonthKey?: string, silent = false) => {
       const url = settings.gsheetUrl.trim();
@@ -383,6 +442,128 @@ export default function App() {
             );
             return [...otherMonthsRecords, ...normalizedRemote, ...unsyncedThisMonth];
           });
+
+          // Tarik pembaruan Master_Store & Database_PIN dari GAS agar device lain ikut ter-update
+          try {
+            const masterRes = await fetch(
+              `${url}${sep}mode=getStoreMaster&monthKey=${encodeURIComponent(monthKey)}&t=${Date.now()}`,
+            );
+            const masterData = (await masterRes.json()) as {
+              status?: string;
+              stores?: Array<{
+                code?: string;
+                name?: string;
+                region?: string;
+                grade?: string;
+                strategy?: string;
+                updatedBy?: string;
+                updatedAt?: string;
+              }>;
+              pinRecords?: Array<{
+                code?: string;
+                pinHash?: string;
+                updatedBy?: string;
+                updatedAt?: string;
+              }>;
+            };
+            if (masterData?.status === 'success') {
+              if (Array.isArray(masterData.stores) && masterData.stores.length > 0) {
+                const remoteStores: StoreInfo[] = masterData.stores
+                  .filter((s) => s && String(s.code || '').trim())
+                  .map((s) => ({
+                    code: String(s.code || '').trim().toUpperCase(),
+                    name: String(s.name || '').trim(),
+                    region: String(s.region || '').trim(),
+                    grade: String(s.grade || '').trim(),
+                    strategy: String(s.strategy || '').trim(),
+                  }));
+                if (remoteStores.length > 0) {
+                  setStores(remoteStores);
+                }
+              }
+              if (Array.isArray(masterData.pinRecords) && masterData.pinRecords.length > 0) {
+                setPinDatabase((prev) => {
+                  const next = { ...prev };
+                  masterData.pinRecords!.forEach((p) => {
+                    const code = String(p.code || '').trim().toUpperCase();
+                    const hash = String(p.pinHash || '').trim();
+                    if (code && /^[a-f0-9]{64}$/.test(hash)) {
+                      next[code] = {
+                        pinHash: hash,
+                        isCustom: hash !== INITIAL_STORE_PIN_HASHES[code],
+                        updatedBy: String(p.updatedBy || 'Admin'),
+                        updatedAt: String(p.updatedAt || '-'),
+                      };
+                    }
+                  });
+                  return next;
+                });
+              }
+            }
+          } catch {
+            // Abaikan jika deployment GAS lama belum mendukung mode=getStoreMaster
+          }
+
+          // Tarik pembaruan Master_Store & Database_PIN dari GAS agar device lain ikut ter-update
+          try {
+            const masterRes = await fetch(
+              `${url}${sep}mode=getStoreMaster&monthKey=${encodeURIComponent(monthKey)}&t=${Date.now()}`,
+            );
+            const masterData = (await masterRes.json()) as {
+              status?: string;
+              stores?: Array<{
+                code?: string;
+                name?: string;
+                region?: string;
+                grade?: string;
+                strategy?: string;
+                updatedBy?: string;
+                updatedAt?: string;
+              }>;
+              pinRecords?: Array<{
+                code?: string;
+                pinHash?: string;
+                updatedBy?: string;
+                updatedAt?: string;
+              }>;
+            };
+            if (masterData?.status === 'success') {
+              if (Array.isArray(masterData.stores) && masterData.stores.length > 0) {
+                const remoteStores: StoreInfo[] = masterData.stores
+                  .filter((s) => s && String(s.code || '').trim())
+                  .map((s) => ({
+                    code: String(s.code || '').trim().toUpperCase(),
+                    name: String(s.name || '').trim(),
+                    region: String(s.region || '').trim(),
+                    grade: String(s.grade || '').trim(),
+                    strategy: String(s.strategy || '').trim(),
+                  }));
+                if (remoteStores.length > 0) {
+                  setStores(remoteStores);
+                }
+              }
+              if (Array.isArray(masterData.pinRecords) && masterData.pinRecords.length > 0) {
+                setPinDatabase((prev) => {
+                  const next = { ...prev };
+                  masterData.pinRecords!.forEach((p) => {
+                    const code = String(p.code || '').trim().toUpperCase();
+                    const hash = String(p.pinHash || '').trim();
+                    if (code && /^[a-f0-9]{64}$/.test(hash)) {
+                      next[code] = {
+                        pinHash: hash,
+                        isCustom: hash !== INITIAL_STORE_PIN_HASHES[code],
+                        updatedBy: String(p.updatedBy || 'Admin'),
+                        updatedAt: String(p.updatedAt || '-'),
+                      };
+                    }
+                  });
+                  return next;
+                });
+              }
+            }
+          } catch {
+            // Abaikan jika deployment GAS lama belum mendukung mode=getStoreMaster
+          }
 
           const timeLabel = new Date().toLocaleTimeString('id-ID', {
             hour: '2-digit',
@@ -680,45 +861,51 @@ export default function App() {
       return false;
     }
 
+    let nextStores = stores.slice();
     const dupIdx = stores.findIndex((s) => s.code === store.code);
+    let nextStores = stores.slice();
     if (editIndex >= 0) {
-      const next = stores.slice();
-      next[editIndex] = { ...next[editIndex], ...store };
-      setStores(next);
+      nextStores[editIndex] = { ...nextStores[editIndex], ...store };
+      setStores(nextStores);
+      void syncStoreMasterToGSheet(nextStores);
       showToast(`Data toko ${store.code} berhasil diperbarui.`, 'success');
       return true;
     }
 
     if (dupIdx >= 0) {
-      const next = stores.slice();
-      next[dupIdx] = { ...next[dupIdx], ...store };
-      setStores(next);
+      nextStores[dupIdx] = { ...nextStores[dupIdx], ...store };
+      setStores(nextStores);
     } else {
-      setStores((prev) => [...prev, store]);
+      nextStores = [...stores, store];
+      setStores(nextStores);
     }
 
+    let nextPinDb = pinDatabase;
     if (initialPin) {
       const pinHash = await computePinHash(store.code, initialPin);
-      setPinDatabase((prev) => ({
-        ...prev,
+      nextPinDb = {
+        ...pinDatabase,
         [store.code]: {
           pinHash,
           isCustom: true,
           updatedBy: 'Admin',
           updatedAt: new Date().toISOString(),
         },
-      }));
+      };
+      setPinDatabase(nextPinDb);
     } else if (!pinDatabase[store.code] && INITIAL_STORE_PIN_HASHES[store.code]) {
-      setPinDatabase((prev) => ({
-        ...prev,
+      nextPinDb = {
+        ...pinDatabase,
         [store.code]: {
           pinHash: INITIAL_STORE_PIN_HASHES[store.code],
           isCustom: false,
           updatedBy: 'System (Master)',
           updatedAt: '-',
         },
-      }));
+      };
+      setPinDatabase(nextPinDb);
     } else if (!pinDatabase[store.code]) {
+      void syncStoreMasterToGSheet(nextStores, nextPinDb);
       showToast(
         `Toko ${store.code} disimpan. Atur PIN login toko di tab Database User & PIN.`,
         'info',
@@ -726,6 +913,7 @@ export default function App() {
       return true;
     }
 
+    void syncStoreMasterToGSheet(nextStores, nextPinDb);
     showToast(`Data toko ${store.code} berhasil disimpan.`, 'success');
     return true;
   };
@@ -733,7 +921,9 @@ export default function App() {
   const handleDeleteStore = (idx: number) => {
     const target = stores[idx];
     if (!target) return;
-    setStores((prev) => prev.filter((_, i) => i !== idx));
+    const nextStores = stores.filter((_, i) => i !== idx);
+    setStores(nextStores);
+    void syncStoreMasterToGSheet(nextStores);
     showToast(`Toko ${target.code} dihapus dari daftar.`, 'info');
   };
 
@@ -752,14 +942,19 @@ export default function App() {
         }
       });
     }
+    const nextPinDb = buildReconciledPinDatabase(nextStores, pinDatabase);
     setStores(nextStores);
-    setPinDatabase((prev) => buildReconciledPinDatabase(nextStores, prev));
+    setPinDatabase(nextPinDb);
+    void syncStoreMasterToGSheet(nextStores, nextPinDb);
     showToast(`Berhasil mengimpor ${parsed.length} data toko.`, 'success');
   };
 
   const handleResetStoresDefault = () => {
-    setStores(EMBEDDED_MASTER_DB.stores);
-    setPinDatabase((prev) => buildReconciledPinDatabase(EMBEDDED_MASTER_DB.stores, prev));
+    const nextStores = EMBEDDED_MASTER_DB.stores;
+    const nextPinDb = buildReconciledPinDatabase(nextStores, pinDatabase);
+    setStores(nextStores);
+    setPinDatabase(nextPinDb);
+    void syncStoreMasterToGSheet(nextStores, nextPinDb);
     showToast(
       `Database Store dikembalikan ke master default (${EMBEDDED_MASTER_DB.stores.length} gerai).`,
       'success',
