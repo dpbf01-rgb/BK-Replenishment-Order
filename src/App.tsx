@@ -1,8 +1,3 @@
-
-
-
-TXT icon
-App_v2_StoreMaster
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Boxes, LogOut, RefreshCw } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
