@@ -124,7 +124,10 @@ export default function App() {
         : INITIAL_ADMIN_PIN_HASH;
     return {
       adminPinHash: validAdminHash,
-      gsheetUrl: typeof saved.gsheetUrl === 'string' ? saved.gsheetUrl : 'https://script.google.com/macros/s/AKfycbxjfn_AQgwATuLiNBJlvJ00163uBCunTAIDZkUwRf3XMbv4sOFwEp1m0cBv1i8SrHk/exec',
+      gsheetUrl:
+        typeof saved.gsheetUrl === 'string'
+          ? saved.gsheetUrl
+          : 'https://script.google.com/macros/s/AKfycbxjfn_AQgwATuLiNBJlvJ00163uBCunTAIDZkUwRf3XMbv4sOFwEp1m0cBv1i8SrHk/exec',
       refreshInterval:
         typeof saved.refreshInterval === 'number' && saved.refreshInterval >= 10
           ? saved.refreshInterval
@@ -177,7 +180,6 @@ export default function App() {
     [showToast],
   );
 
-  // Sync state changes to localStorage
   useEffect(() => {
     persist(STORAGE_KEYS.STORES, stores);
   }, [stores, persist]);
@@ -214,7 +216,6 @@ export default function App() {
     }
   }, [session, persist]);
 
-  // Keep currentMonth synced when calendar rolls over the 1st of a month
   useEffect(() => {
     const id = window.setInterval(() => {
       const active = getTodayISO().substring(0, 7);
@@ -339,33 +340,6 @@ export default function App() {
     [settings.gsheetUrl, pinDatabase, currentMonth, postToGSheet],
   );
 
-  const syncStoreMasterToGSheet = useCallback(
-    async (nextStores: StoreInfo[], overridePinDb?: Record<string, PinRecord>) => {
-      const url = settings.gsheetUrl.trim();
-      if (!url || !isValidAppsScriptUrl(url)) return;
-      const activePinDb = overridePinDb || pinDatabase;
-      const pinRecords = nextStores.map((s) => {
-        const rec = activePinDb[s.code];
-        return {
-          code: s.code,
-          name: s.name,
-          region: s.region,
-          pinHash: rec?.pinHash || '',
-          updatedBy: rec?.updatedBy || 'Admin',
-          updatedAt: rec?.updatedAt || '',
-        };
-      });
-      await postToGSheet({
-        action: 'saveStoreMaster',
-        monthKey: currentMonth,
-        updatedBy: 'Admin',
-        stores: nextStores,
-        pinRecords,
-      });
-    },
-    [settings.gsheetUrl, pinDatabase, currentMonth, postToGSheet],
-  );
-
   const syncFromGSheet = useCallback(
     async (targetMonthKey?: string, silent = false) => {
       const url = settings.gsheetUrl.trim();
@@ -409,7 +383,9 @@ export default function App() {
               groupName: String(r.groupName || ''),
               model,
               motif,
-              description: r.description ? String(r.description) : [model, motif].filter(Boolean).join(' | '),
+              description: r.description
+                ? String(r.description)
+                : [model, motif].filter(Boolean).join(' | '),
               size: String(r.size || ''),
               stockAwal: Number(r.stockAwal) || 0,
               qtyPenerimaan: Number(r.qtyPenerimaan) || 0,
@@ -424,7 +400,6 @@ export default function App() {
           });
 
           setReports((prev) => {
-            // Preserve other months' records AND unsynced local records
             const otherMonthsRecords = prev.filter(
               (r) => (r.monthKey || getMonthKeyFromDateStr(r.requestDate)) !== monthKey,
             );
@@ -438,68 +413,6 @@ export default function App() {
             return [...otherMonthsRecords, ...normalizedRemote, ...unsyncedThisMonth];
           });
 
-          // Tarik pembaruan Master_Store & Database_PIN dari GAS agar device lain ikut ter-update
-          try {
-            const masterRes = await fetch(
-              `${url}${sep}mode=getStoreMaster&monthKey=${encodeURIComponent(monthKey)}&t=${Date.now()}`,
-            );
-            const masterData = (await masterRes.json()) as {
-              status?: string;
-              stores?: Array<{
-                code?: string;
-                name?: string;
-                region?: string;
-                grade?: string;
-                strategy?: string;
-                updatedBy?: string;
-                updatedAt?: string;
-              }>;
-              pinRecords?: Array<{
-                code?: string;
-                pinHash?: string;
-                updatedBy?: string;
-                updatedAt?: string;
-              }>;
-            };
-            if (masterData?.status === 'success') {
-              if (Array.isArray(masterData.stores) && masterData.stores.length > 0) {
-                const remoteStores: StoreInfo[] = masterData.stores
-                  .filter((s) => s && String(s.code || '').trim())
-                  .map((s) => ({
-                    code: String(s.code || '').trim().toUpperCase(),
-                    name: String(s.name || '').trim(),
-                    region: String(s.region || '').trim(),
-                    grade: String(s.grade || '').trim(),
-                    strategy: String(s.strategy || '').trim(),
-                  }));
-                if (remoteStores.length > 0) {
-                  setStores(remoteStores);
-                }
-              }
-              if (Array.isArray(masterData.pinRecords) && masterData.pinRecords.length > 0) {
-                setPinDatabase((prev) => {
-                  const next = { ...prev };
-                  masterData.pinRecords!.forEach((p) => {
-                    const code = String(p.code || '').trim().toUpperCase();
-                    const hash = String(p.pinHash || '').trim();
-                    if (code && /^[a-f0-9]{64}$/.test(hash)) {
-                      next[code] = {
-                        pinHash: hash,
-                        isCustom: hash !== INITIAL_STORE_PIN_HASHES[code],
-                        updatedBy: String(p.updatedBy || 'Admin'),
-                        updatedAt: String(p.updatedAt || '-'),
-                      };
-                    }
-                  });
-                  return next;
-                });
-              }
-            }
-          } catch {
-            // Abaikan jika deployment GAS lama belum mendukung mode=getStoreMaster
-          }
-
-          // Tarik pembaruan Master_Store & Database_PIN dari GAS agar device lain ikut ter-update
           try {
             const masterRes = await fetch(
               `${url}${sep}mode=getStoreMaster&monthKey=${encodeURIComponent(monthKey)}&t=${Date.now()}`,
@@ -589,7 +502,6 @@ export default function App() {
     [settings.gsheetUrl, currentMonth, showToast],
   );
 
-  // Periodic background sync when logged in & GSheet URL configured
   useEffect(() => {
     if (!session || !settings.gsheetUrl.trim()) return;
     const intervalMs = Math.max(10, settings.refreshInterval || 15) * 1000;
@@ -810,7 +722,10 @@ export default function App() {
 
   const handleSyncPendingReports = async () => {
     if (!settings.gsheetUrl.trim()) {
-      showToast('Atur URL Google Apps Script di tab Integrasi Google Sheets terlebih dahulu.', 'warning');
+      showToast(
+        'Atur URL Google Apps Script di tab Integrasi Google Sheets terlebih dahulu.',
+        'warning',
+      );
       return;
     }
     const unsynced = reports.filter((r) => !r.synced);
@@ -826,7 +741,7 @@ export default function App() {
       byMonth.get(mk)!.push(r);
     });
 
-    let successIds = new Set<string>();
+    const successIds = new Set<string>();
     for (const [mk, rows] of byMonth.entries()) {
       const res = await postToGSheet({ action: 'appendOrders', monthKey: mk, rows });
       if (res === 'ok' || res === 'opaque') {
@@ -1004,9 +919,18 @@ export default function App() {
             next[idx] = {
               ...next[idx],
               name: pg.name || next[idx].name,
-              models: Array.from(new Set([...(next[idx].models || []), ...(pg.models || [])])).slice(0, 20),
-              motifs: Array.from(new Set([...(next[idx].motifs || []), ...(pg.motifs || [])])).slice(0, 40),
-              sizes: Array.from(new Set([...(next[idx].sizes || []), ...(pg.sizes || [])])).slice(0, 30),
+              models: Array.from(new Set([...(next[idx].models || []), ...(pg.models || [])])).slice(
+                0,
+                20,
+              ),
+              motifs: Array.from(new Set([...(next[idx].motifs || []), ...(pg.motifs || [])])).slice(
+                0,
+                40,
+              ),
+              sizes: Array.from(new Set([...(next[idx].sizes || []), ...(pg.sizes || [])])).slice(
+                0,
+                30,
+              ),
             };
           } else {
             next.push(pg);
