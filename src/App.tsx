@@ -124,7 +124,7 @@ export default function App() {
         : INITIAL_ADMIN_PIN_HASH;
     return {
       adminPinHash: validAdminHash,
-      gsheetUrl: typeof saved.gsheetUrl === 'string' ? saved.gsheetUrl : 'https://script.google.com/macros/s/AKfycbzFwNdSsMAXx4AlxwnhPQozHIgoI7xh6IAM-VBc5mjjew6r28JhkPT8JcpmmTio2eO4/exec',
+      gsheetUrl: typeof saved.gsheetUrl === 'string' ? saved.gsheetUrl : 'https://script.google.com/macros/s/AKfycbxjfn_AQgwATuLiNBJlvJ00163uBCunTAIDZkUwRf3XMbv4sOFwEp1m0cBv1i8SrHk/exec',
       refreshInterval:
         typeof saved.refreshInterval === 'number' && saved.refreshInterval >= 10
           ? saved.refreshInterval
