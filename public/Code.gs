@@ -7,7 +7,9 @@
  * 2. Data tiap toko disimpan pada sheet terpisah (1 Toko = 1 Sheet) & melakukan append
  *    (meneruskan baris di bawah data sebelumnya tanpa menghapus data lama).
  * 3. Menyimpan rekap gabungan di sheet "Rekap_Semua_Toko" & hash PIN di "Database_PIN".
- * 4. Format tanggal & ID unik terjaga agar tidak bergeser zona waktu saat doGet().
+ * 4. Menyimpan & membaca master data toko di sheet "Master_Store" untuk sinkronisasi
+ *    pembaruan admin ke perangkat user.
+ * 5. Format tanggal & ID unik terjaga agar tidak bergeser zona waktu saat doGet().
  */
 
 const CONFIG_MAP_KEY = 'BK_RO_MONTH_FILES_MAP';
@@ -20,6 +22,11 @@ const SHEET_HEADERS = [
   'Group Brg', 'Model', 'Motif', 'Size',
   'Stock Fisik saat ini', 'Brg Akan Diterima Toko', 'QTY Penjualan', 'QTY Return',
   'Est.Stock Akhir', 'Qty Permintaan', 'Note', 'Status'
+];
+
+const MASTER_STORE_HEADERS = [
+  'Kode Toko', 'Nama Toko', 'Wilayah', 'Grade', 'Strategi',
+  'Terakhir Diubah Oleh', 'Waktu Update'
 ];
 
 function getOrCreateArchiveFolder() {
@@ -87,6 +94,17 @@ function ensureRekapHeader(sheet) {
   }
 }
 
+function ensureMasterStoreHeader(sheet) {
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(MASTER_STORE_HEADERS);
+    sheet.getRange(1, 1, 1, MASTER_STORE_HEADERS.length)
+      .setFontWeight('bold')
+      .setBackground('#431407')
+      .setFontColor('#FFFFFF');
+    sheet.setFrozenRows(1);
+  }
+}
+
 function checkAndRotateMonthlySpreadsheet(targetMonthKey) {
   const props = PropertiesService.getScriptProperties();
   const now = new Date();
@@ -113,7 +131,7 @@ function checkAndRotateMonthlySpreadsheet(targetMonthKey) {
   defaultSheet.setName('Rekap_Semua_Toko');
   ensureRekapHeader(defaultSheet);
 
-  // Salin Database_PIN dari bulan terbaru sebelumnya jika ada
+  // Salin Database_PIN dan Master_Store dari bulan terbaru sebelumnya jika ada
   const knownMonths = Object.keys(monthMap).sort().reverse();
   for (let i = 0; i < knownMonths.length; i++) {
     const prevEntry = monthMap[knownMonths[i]];
@@ -121,10 +139,14 @@ function checkAndRotateMonthlySpreadsheet(targetMonthKey) {
       try {
         const oldSS = SpreadsheetApp.openById(prevEntry.spreadsheetId);
         const oldPinSheet = oldSS.getSheetByName('Database_PIN');
-        if (oldPinSheet) {
+        if (oldPinSheet && !newSS.getSheetByName('Database_PIN')) {
           oldPinSheet.copyTo(newSS).setName('Database_PIN');
-          break;
         }
+        const oldMasterSheet = oldSS.getSheetByName('Master_Store');
+        if (oldMasterSheet && !newSS.getSheetByName('Master_Store')) {
+          oldMasterSheet.copyTo(newSS).setName('Master_Store');
+        }
+        if (oldPinSheet || oldMasterSheet) break;
       } catch (err) {}
     }
   }
@@ -144,7 +166,7 @@ function getOrCreateStoreSheet(ss, kodeToko, namaToko) {
   const safeCode = String(kodeToko || 'TOKO').trim();
   const safeName = String(namaToko || '').trim();
   const rawName = (safeName ? safeCode + ' - ' + safeName : safeCode)
-    .replace(/[\\/?*[\]:]/g, '')
+    .replace(/[\\\/\?\*\[\]:]/g, '')
     .substring(0, 95);
   let sheet = ss.getSheetByName(rawName);
   if (!sheet) {
@@ -186,6 +208,48 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
+    if (action === 'saveStoreMaster') {
+      let storeSheet = ss.getSheetByName('Master_Store');
+      if (!storeSheet) storeSheet = ss.insertSheet('Master_Store');
+      storeSheet.clear();
+      ensureMasterStoreHeader(storeSheet);
+      const stores = payload.stores || [];
+      const nowIso = new Date().toISOString();
+      stores.forEach(function(s) {
+        storeSheet.appendRow([
+          String(s.code || s.storeCode || '').trim(),
+          String(s.name || s.storeName || '').trim(),
+          String(s.region || s.storeRegion || '').trim(),
+          String(s.grade || '').trim(),
+          String(s.strategy || '').trim(),
+          String(s.updatedBy || payload.updatedBy || 'Admin').trim(),
+          String(s.updatedAt || nowIso)
+        ]);
+      });
+
+      if (payload.pinRecords && Array.isArray(payload.pinRecords)) {
+        let pinSheet = ss.getSheetByName('Database_PIN');
+        if (!pinSheet) pinSheet = ss.insertSheet('Database_PIN');
+        pinSheet.clear();
+        const pinHeaders = ['Kode Toko', 'Nama Toko', 'Wilayah', 'SHA256_Hash', 'Terakhir Diubah Oleh', 'Waktu Update'];
+        pinSheet.appendRow(pinHeaders);
+        pinSheet.getRange(1, 1, 1, pinHeaders.length)
+          .setFontWeight('bold')
+          .setBackground('#431407')
+          .setFontColor('#FFFFFF');
+        payload.pinRecords.forEach(function(p) {
+          pinSheet.appendRow([p.code, p.name, p.region, p.pinHash, p.updatedBy || 'Admin', p.updatedAt || nowIso]);
+        });
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({
+        status: 'success',
+        updated: stores.length,
+        spreadsheetId: ss.getId(),
+        spreadsheetUrl: ss.getUrl()
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     const rows = payload.rows || [];
     let rekapSheet = ss.getSheetByName('Rekap_Semua_Toko');
     if (!rekapSheet) {
@@ -222,7 +286,56 @@ function doPost(e) {
 function doGet(e) {
   try {
     const reqMonthKey = (e && e.parameter && e.parameter.monthKey) ? String(e.parameter.monthKey) : getMonthKey(new Date());
+    const mode = (e && e.parameter && (e.parameter.mode || e.parameter.action)) ? String(e.parameter.mode || e.parameter.action) : '';
     const ss = checkAndRotateMonthlySpreadsheet(reqMonthKey);
+
+    if (mode === 'getStoreMaster' || mode === 'storeMaster') {
+      const masterSheet = ss.getSheetByName('Master_Store');
+      const stores = [];
+      if (masterSheet) {
+        const masterData = masterSheet.getDataRange().getValues();
+        for (let i = 1; i < masterData.length; i++) {
+          const code = String(masterData[i][0] || '').trim();
+          if (!code) continue;
+          stores.push({
+            code: code,
+            name: String(masterData[i][1] || '').trim(),
+            region: String(masterData[i][2] || '').trim(),
+            grade: String(masterData[i][3] || '').trim(),
+            strategy: String(masterData[i][4] || '').trim(),
+            updatedBy: String(masterData[i][5] || '').trim(),
+            updatedAt: formatTimestampCell(masterData[i][6])
+          });
+        }
+      }
+
+      const pinSheet = ss.getSheetByName('Database_PIN');
+      const pinRecords = [];
+      if (pinSheet) {
+        const pinData = pinSheet.getDataRange().getValues();
+        for (let j = 1; j < pinData.length; j++) {
+          const pCode = String(pinData[j][0] || '').trim();
+          if (!pCode) continue;
+          pinRecords.push({
+            code: pCode,
+            name: String(pinData[j][1] || '').trim(),
+            region: String(pinData[j][2] || '').trim(),
+            pinHash: String(pinData[j][3] || '').trim(),
+            updatedBy: String(pinData[j][4] || '').trim(),
+            updatedAt: formatTimestampCell(pinData[j][5])
+          });
+        }
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({
+        status: 'success',
+        monthKey: reqMonthKey,
+        spreadsheetUrl: ss.getUrl(),
+        stores: stores,
+        pinRecords: pinRecords
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     const rekapSheet = ss.getSheetByName('Rekap_Semua_Toko');
     const data = rekapSheet ? rekapSheet.getDataRange().getValues() : [];
     const records = [];
@@ -241,7 +354,7 @@ function doGet(e) {
         roCriteria: hasCriteriaCol ? (String(data[i][1] || 'RO Monthly')) : 'RO Monthly',
         timestamp: formatTimestampCell(data[i][1 + offset]),
         requestDate: reqDate,
-        monthKey: /^\d{4}-\d{2}$/.test(mk) ? mk : reqMonthKey,
+        monthKey: /^d{4}-d{2}$/.test(mk) ? mk : reqMonthKey,
         staffName: String(data[i][4 + offset] || ''),
         storeCode: String(data[i][5 + offset] || ''),
         storeName: String(data[i][6 + offset] || ''),
